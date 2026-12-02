@@ -37,6 +37,7 @@ import java.util.regex.Pattern;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.SystemUtils;
 import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.draw2d.FigureCanvas;
 import org.eclipse.jface.action.Action;
 import org.eclipse.jface.action.IMenuManager;
 import org.eclipse.jface.action.Separator;
@@ -1510,6 +1511,16 @@ public class WidgetHelper
     * @param listener listener to receive classified gestures
     */
    public static void attachMapInputListener(Control control, MapInputListener listener)
+   {
+   }
+
+   /**
+    * Keep the scroll bars of a Draw2D canvas valid while the canvas has no size. Web client only; does nothing on the desktop
+    * client, where the canvas uses native scroll bars and SWT ignores a thumb below 1.
+    *
+    * @param canvas Draw2D canvas
+    */
+   public static void attachScrollBarThumbGuard(FigureCanvas canvas)
    {
    }
 

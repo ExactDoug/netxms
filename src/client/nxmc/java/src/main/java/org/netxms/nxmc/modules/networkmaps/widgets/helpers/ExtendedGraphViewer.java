@@ -345,6 +345,10 @@ public class ExtendedGraphViewer extends GraphViewer
       graph.getViewport().getHorizontalRangeModel().addPropertyChangeListener((e) -> scheduleViewStateUpdate());
       graph.getViewport().getVerticalRangeModel().addPropertyChangeListener((e) -> scheduleViewStateUpdate());
 
+      // A map built at zero size (for example pinned to the Pinboard, which is restored before the window is laid out) can get
+      // an empty scroll range, and in the web client that leaves a scroll bar with thumb 0, which the browser refuses to create.
+      WidgetHelper.attachScrollBarThumbGuard(graph);
+
       // Continuous pointer input (pinch, touch drag, mouse wheel, mouse drag). On the desktop client this is a no-op, because SWT
       // delivers mouse move and mouse wheel to the canvas directly. In the web client RAP delivers neither, so gestures are
       // classified and coalesced in the browser, which shows a touch gesture by transforming the last frame it was sent and sends

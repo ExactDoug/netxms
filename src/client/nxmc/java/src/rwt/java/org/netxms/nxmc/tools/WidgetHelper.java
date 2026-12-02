@@ -41,6 +41,7 @@ import java.util.regex.Pattern;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.SystemUtils;
 import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.draw2d.FigureCanvas;
 import org.eclipse.jface.action.IMenuManager;
 import org.eclipse.jface.preference.ColorSelector;
 import org.eclipse.jface.resource.ImageDescriptor;
@@ -90,6 +91,7 @@ import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.ScrollBar;
 import org.eclipse.swt.widgets.Scrollable;
 import org.eclipse.swt.widgets.Shell;
+import org.eclipse.swt.widgets.Slider;
 import org.eclipse.swt.widgets.Spinner;
 import org.eclipse.swt.widgets.Table;
 import org.eclipse.swt.widgets.TableColumn;
@@ -1534,6 +1536,38 @@ public class WidgetHelper
    }
 
    private static final String MAP_INPUT_WIDGET = "netxms.MapInputWidget";
+
+   /**
+    * Keep the scroll bars of a Draw2D canvas valid while the canvas has no size (web client only).
+    * <p>
+    * Draw2D's RAP port draws the canvas scroll bars as two {@link Slider} widgets and passes the viewport's visible extent to
+    * {@link Slider#setValues(int, int, int, int, int, int)} as the thumb. While the canvas is 0 x 0 the viewport range can be
+    * empty, and RAP's <code>Slider.setValues</code> then stores a thumb of 0, which a later call with a real range does not
+    * replace. The browser refuses to create a slider with thumb 0 ("Scrollbar thumb must be positive") and the session ends. This
+    * happens to a map pinned to the Pinboard: at login the Pinboard is built before the window is laid out, so the pinned map
+    * gets no size. The guard runs after Draw2D's own range listeners, because it is added later, and sets a thumb below 1 back
+    * to 1. The next layout with a real size sets the real thumb.
+    *
+    * @param canvas Draw2D canvas
+    */
+   public static void attachScrollBarThumbGuard(final FigureCanvas canvas)
+   {
+      canvas.getViewport().getHorizontalRangeModel().addPropertyChangeListener((e) -> fixSliderThumb(canvas.getHorizontalSlider()));
+      canvas.getViewport().getVerticalRangeModel().addPropertyChangeListener((e) -> fixSliderThumb(canvas.getVerticalSlider()));
+      fixSliderThumb(canvas.getHorizontalSlider());
+      fixSliderThumb(canvas.getVerticalSlider());
+   }
+
+   /**
+    * Set slider's thumb to 1 if it is below 1. RAP's slider never stores an empty range, so this always leaves a valid slider.
+    *
+    * @param slider slider to fix (can be null)
+    */
+   private static void fixSliderThumb(Slider slider)
+   {
+      if ((slider != null) && !slider.isDisposed() && (slider.getThumb() < 1))
+         slider.setThumb(1);
+   }
 
    /**
     * Set how the map input handler attached to a control treats the mouse wheel and one-finger touch (web client only).
