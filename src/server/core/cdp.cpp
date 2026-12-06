@@ -54,7 +54,25 @@ static uint32_t CDPTopoHandler(SNMP_Variable *var, SNMP_Transport *transport, Li
       SNMP_Variable value;
       if ((SnmpGetVariable(transport, capability, &value) == SNMP_ERR_SUCCESS) &&
           value.getName().equals(capability) && CDPTelephone(&value))
+      {
          remoteNode->markNeighborPhone();
+         remoteNode->recordNeighborObservation(L"NetXMS.Neighbor.Phone.CDP", String(L"telephone"), node->getId());
+      }
+      SNMP_ObjectId platform(oid);
+      platform.changeElement(13, 8);
+      SNMP_Variable platformValue;
+      if ((SnmpGetVariable(transport, platform, &platformValue) == SNMP_ERR_SUCCESS) &&
+          platformValue.getName().equals(platform))
+      {
+         String model = NeighborInventoryText(&platformValue, 127);
+         remoteNode->fillNeighborInventory(nullptr, model.cstr(), nullptr, nullptr);
+         remoteNode->recordNeighborObservation(L"NetXMS.Neighbor.CDP.Platform", model, node->getId());
+      }
+      SNMP_ObjectId deviceId(oid);
+      deviceId.changeElement(13, 6);
+      SNMP_Variable id;
+      if ((SnmpGetVariable(transport, deviceId, &id) == SNMP_ERR_SUCCESS) && id.getName().equals(deviceId))
+         remoteNode->recordNeighborObservation(L"NetXMS.Neighbor.CDP.DeviceID", NeighborInventoryText(&id, 255), node->getId());
    }
 
 	// Get additional info for current record
@@ -73,7 +91,10 @@ static uint32_t CDPTopoHandler(SNMP_Variable *var, SNMP_Transport *transport, Li
 			TCHAR ifName[MAX_CONNECTOR_NAME] = _T("");
 			response->getVariable(0)->getValueAsString(ifName, MAX_CONNECTOR_NAME);
 			nxlog_debug_tag(DEBUG_TAG_TOPO_CDP, 6, _T("CDP(%s [%u]): remote port is \"%s\""), node->getName(), node->getId(), ifName);
-			shared_ptr<Interface> ifRemote = remoteNode->findInterfaceByName(ifName);
+			if ((remoteNode->getZoneUIN() == node->getZoneUIN()) && (remoteNode->getId() != node->getId()) &&
+                response->getVariable(0)->getName().equals(newOid))
+               remoteNode->recordNeighborObservation(L"NetXMS.Neighbor.CDP.PortID", NeighborInventoryText(response->getVariable(0), 255), node->getId());
+            shared_ptr<Interface> ifRemote = remoteNode->findInterfaceByName(ifName);
 			if (ifRemote != nullptr)
 			{
 				nxlog_debug_tag(DEBUG_TAG_TOPO_CDP, 6, _T("CDP(%s [%u]): remote interface object is %s [%d]"), node->getName(), node->getId(), ifRemote->getName(), ifRemote->getId());

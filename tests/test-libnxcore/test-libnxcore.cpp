@@ -210,6 +210,15 @@ int main(int argc, char *argv[])
    TestLLDPIdentity();
    TestLLDPManagementAddresses();
    TestPhoneEvidence();
+   StartTest(_T("Neighbor inventory string validation"));
+   SNMP_Variable inventory;
+   inventory.setValueFromString(ASN_OCTET_STRING, _T("  Model  "));
+   Assert(!_tcscmp(NeighborInventoryText(&inventory, 127).cstr(), _T("Model")));
+   Assert(NeighborInventoryText(&inventory, 3).isEmpty());
+   inventory.setValueFromString(ASN_INTEGER, _T("3"));
+   Assert(NeighborInventoryText(&inventory, 127).isEmpty());
+   Assert(NeighborInventoryText(nullptr, 127).isEmpty());
+   EndTest();
    StartTest(_T("LLDP stable link preference"));
    Assert(PreferLLDPLink(true, 5, 20, 1, false, 0, 10, 1));
    Assert(PreferLLDPLink(true, 2, 20, 1, true, 4, 10, 1));
