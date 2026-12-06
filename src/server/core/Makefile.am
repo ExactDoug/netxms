@@ -68,5 +68,5 @@ libnxcore_la_CXXFLAGS += -I@top_srcdir@/private/netxms/include -I@top_srcdir@/pr
 endif
 
 EXTRA_DIST = \
-	nxcore.h radius.h \
+	nxcore.h radius.h lldp_recovery.h \
 	radius.dict
