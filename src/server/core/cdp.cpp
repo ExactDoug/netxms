@@ -55,6 +55,15 @@ static uint32_t CDPTopoHandler(SNMP_Variable *var, SNMP_Transport *transport, Li
       if ((SnmpGetVariable(transport, capability, &value) == SNMP_ERR_SUCCESS) &&
           value.getName().equals(capability) && CDPTelephone(&value))
          remoteNode->markNeighborPhone();
+      SNMP_ObjectId platform(oid);
+      platform.changeElement(13, 8);
+      SNMP_Variable platformValue;
+      if ((SnmpGetVariable(transport, platform, &platformValue) == SNMP_ERR_SUCCESS) &&
+          platformValue.getName().equals(platform))
+      {
+         String model = NeighborInventoryText(&platformValue, 127);
+         remoteNode->fillNeighborInventory(nullptr, model.cstr(), nullptr, nullptr);
+      }
    }
 
 	// Get additional info for current record

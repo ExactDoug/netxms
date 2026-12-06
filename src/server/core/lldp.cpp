@@ -370,6 +370,44 @@ static SNMP_ObjectId MEDClassOID(const LLDPRowKey& row)
  * Collect only remote advertised capabilities, never the switch's own
  * voice VLAN or local MED configuration. Recover omitted cells by exact GET.
  */
+static SNMP_ObjectId MEDInventoryOID(const LLDPRowKey& row, uint32_t column)
+{
+   std::vector<uint32_t> oid = {1,0,8802,1,1,2,1,5,4795,1,3,3,1,column};
+   oid.insert(oid.end(), row.begin(), row.end());
+   return SNMP_ObjectId(oid.data(), oid.size());
+}
+
+static void ReadLLDPInventory(SNMP_Transport *snmp, StringObjectMap<SNMP_Variable>& cache)
+{
+   const SNMP_ObjectId prefix({1,0,8802,1,1,2,1,4,1,1,5});
+   StringList keys = cache.keys();
+   unsigned int budget = 512;
+   // Discover supported inventory columns once; exact GET missing cells
+   // only when the agent has exposed at least one inventory instance.
+   unsigned int seen = 0;
+   uint32_t rc = SnmpWalk(snmp, L".1.0.8802.1.1.2.1.5.4795.1.3.3.1",
+      [&cache, &seen](SNMP_Variable *v) -> uint32_t
+      {
+         TCHAR key[MAX_OID_LEN * 6];
+         cache.set(v->getName().toString(key, MAX_OID_LEN * 6), new SNMP_Variable(std::move(*v)));
+         seen++;
+         return SNMP_ERR_SUCCESS;
+      });
+   if ((rc != SNMP_ERR_SUCCESS) || (seen == 0))
+      return;
+   for(int i = 0; i < keys.size(); i++)
+   {
+      const auto& oid = cache.get(keys.get(i))->getName();
+      if (!oid.startsWith(prefix))
+         continue;
+      LLDPRowKey row = LLDPRemoteRowKey(oid, false);
+      if (row.empty())
+         continue;
+      for(uint32_t col = 1; col <= 7; col++)
+         CacheNeighborField(snmp, cache, MEDInventoryOID(row, col), budget);
+   }
+}
+
 static void ReadLLDPPhoneEvidence(SNMP_Transport *snmp, StringObjectMap<SNMP_Variable>& cache, bool v2)
 {
    unsigned int budget = 256;
@@ -432,7 +470,11 @@ static StringObjectMap<SNMP_Variable> *ReadLLDPRemoteTable(Node *node, bool lldp
             LLDP_MIB_NAME(lldpMibV2), node->getName(), node->getId(), stats.rows, stats.missing, stats.recovered, stats.absent, stats.missing - stats.recovered - stats.absent);
       }
       if (readEvidence && (walkResult == SNMP_ERR_SUCCESS) && (connections->size() > 0))
+      {
          ReadLLDPPhoneEvidence(snmp, *connections, lldpMibV2);
+         if (!lldpMibV2)
+            ReadLLDPInventory(snmp, *connections);
+      }
       if (connections->size() > 0)
       {
          nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, _T("%d entries in %s connection database for node %s [%u]"), connections->size(), LLDP_MIB_NAME(lldpMibV2), node->getName(), node->getId());
@@ -972,6 +1014,14 @@ static void ProcessLLDPConnectionEntry(Node *node, const StringObjectMap<SNMP_Va
                phone = MEDTelephone(NeighborCachedField(connections, MEDClassOID(row)));
             if (phone)
                remoteNode->markNeighborPhone();
+            if (!lldpMibVersion2 && !row.empty())
+            {
+               String firmware = NeighborInventoryText(NeighborCachedField(connections, MEDInventoryOID(row, 2)), 15);
+               String serial = NeighborInventoryText(NeighborCachedField(connections, MEDInventoryOID(row, 4)), 127);
+               String vendor = NeighborInventoryText(NeighborCachedField(connections, MEDInventoryOID(row, 5)), 127);
+               String model = NeighborInventoryText(NeighborCachedField(connections, MEDInventoryOID(row, 6)), 127);
+               remoteNode->fillNeighborInventory(vendor.cstr(), model.cstr(), firmware.cstr(), serial.cstr());
+            }
          }
 
 			BYTE remoteIfId[1024];

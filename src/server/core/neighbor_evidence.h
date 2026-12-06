@@ -55,4 +55,19 @@ static inline void CacheNeighborField(SNMP_Transport *snmp, StringObjectMap<SNMP
    }
 }
 
+/** Accept bounded printable inventory strings, never truncate identifiers. */
+static inline String NeighborInventoryText(const SNMP_Variable *value, size_t maxLength)
+{
+   if ((value == nullptr) || (value->getType() != ASN_OCTET_STRING) ||
+       (value->getValueLength() == 0) || (value->getValueLength() > maxLength))
+      return String();
+   for(size_t i = 0; i < value->getValueLength(); i++)
+      if ((value->getValue()[i] < 32) || (value->getValue()[i] == 127))
+         return String();
+   TCHAR buffer[256];
+   value->getValueAsString(buffer, 256);
+   Trim(buffer);
+   return String(buffer);
+}
+
 #endif
