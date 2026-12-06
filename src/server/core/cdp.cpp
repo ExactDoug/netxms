@@ -20,6 +20,7 @@
 **/
 
 #include "nxcore.h"
+#include "neighbor_evidence.h"
 #include <netxms_maps.h>
 
 /**
@@ -30,6 +31,8 @@ static uint32_t CDPTopoHandler(SNMP_Variable *var, SNMP_Transport *transport, Li
 	Node *node = static_cast<Node*>(nbs->getData());
 	const SNMP_ObjectId& oid = var->getName();
 
+   if ((oid.length() != 16) || (var->getType() != ASN_OCTET_STRING) || (var->getValueLength() != 4))
+      return SNMP_ERR_SUCCESS;
 	uint32_t remoteIp;
 	var->getRawValue((BYTE *)&remoteIp, sizeof(UINT32));
 	remoteIp = ntohl(remoteIp);
@@ -43,6 +46,16 @@ static uint32_t CDPTopoHandler(SNMP_Variable *var, SNMP_Transport *transport, Li
 		return SNMP_ERR_SUCCESS;
 	}
 	nxlog_debug_tag(DEBUG_TAG_TOPO_CDP, 6, _T("CDP(%s [%u]): remote node is %s [%u]"), node->getName(), node->getId(), remoteNode->getName(), remoteNode->getId());
+
+   if ((remoteNode->getZoneUIN() == node->getZoneUIN()) && (remoteNode->getId() != node->getId()))
+   {
+      SNMP_ObjectId capability(oid);
+      capability.changeElement(13, 9);
+      SNMP_Variable value;
+      if ((SnmpGetVariable(transport, capability, &value) == SNMP_ERR_SUCCESS) &&
+          value.getName().equals(capability) && CDPTelephone(&value))
+         remoteNode->markNeighborPhone();
+   }
 
 	// Get additional info for current record
    SNMP_PDU request(SNMP_GET_REQUEST, SnmpNewRequestId(), transport->getSnmpVersion());

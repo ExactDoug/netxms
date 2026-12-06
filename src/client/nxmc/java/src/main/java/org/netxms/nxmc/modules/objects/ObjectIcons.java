@@ -52,6 +52,7 @@ public final class ObjectIcons
    private Image nodeSwitch;
    private Image nodeRouter;
    private Image nodePrinter;
+   private Image nodePhone;
    private Image nodeWindows;
    private Image nodeLinux;
    private Image nodeFreeBSD;
@@ -97,6 +98,7 @@ public final class ObjectIcons
       nodeSwitch = createNodeIcon(display, "icons/netmap/objects/switch.png");
       nodeRouter = createNodeIcon(display, "icons/netmap/objects/router.png");
       nodePrinter = createNodeIcon(display, "icons/netmap/objects/printer.png");
+      nodePhone = ResourceManager.getImage(display, "icons/objects/ip-phone.png");
       nodeWindows = createNodeIcon(display, "icons/netmap/objects/windowsserver.png");
       nodeLinux = createNodeIcon(display, "icons/netmap/objects/linuxserver.png");
       nodeFreeBSD = createNodeIcon(display, "icons/netmap/objects/freebsdserver.png");
@@ -121,6 +123,7 @@ public final class ObjectIcons
          disposeImage(nodeSwitch);
          disposeImage(nodeRouter);
          disposeImage(nodePrinter);
+         disposeImage(nodePhone);
          disposeImage(nodeWindows);
          disposeImage(nodeLinux);
          disposeImage(nodeFreeBSD);
@@ -185,6 +188,8 @@ public final class ObjectIcons
    public Image getImage(Node node)
    {
       long capabilities = node.getCapabilities();
+      if ((capabilities & Node.NC_IS_IP_PHONE) != 0 && (capabilities & (Node.NC_IS_SNMP | Node.NC_IS_NATIVE_AGENT)) == 0)
+         return getNodeIconOrDefault(nodePhone);
       if ((capabilities & Node.NC_IS_BRIDGE) != 0)
          return getNodeIconOrDefault(nodeSwitch);
       if ((capabilities & Node.NC_IS_ROUTER) != 0)

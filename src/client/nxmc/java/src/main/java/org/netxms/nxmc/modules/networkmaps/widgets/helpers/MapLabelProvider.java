@@ -84,6 +84,7 @@ public class MapLabelProvider extends LabelProvider implements IFigureProvider, 
    private Image imgNodeSwitch;
    private Image imgNodeRouter;
    private Image imgNodePrinter;
+   private Image imgNodePhone;
    private Image imgSubnet;
    private Image imgService;
    private Image imgCircuit;
@@ -136,6 +137,7 @@ public class MapLabelProvider extends LabelProvider implements IFigureProvider, 
       imgNodeSwitch = ResourceManager.getImage("icons/netmap/objects/switch.png");
       imgNodeRouter = ResourceManager.getImage("icons/netmap/objects/router.png");
       imgNodePrinter = ResourceManager.getImage("icons/netmap/objects/printer.png");
+      imgNodePhone = ResourceManager.getImage("icons/netmap/objects/ip-phone.png");
       imgSubnet = ResourceManager.getImage("icons/netmap/objects/subnet.png");
       imgService = ResourceManager.getImage("icons/netmap/objects/service.png");
       imgCircuit = ResourceManager.getImage("icons/netmap/objects/circuit.png");
@@ -224,6 +226,8 @@ public class MapLabelProvider extends LabelProvider implements IFigureProvider, 
             switch(object.getObjectClass())
             {
                case AbstractObject.OBJECT_NODE:
+                  if ((((Node)object).getCapabilities() & Node.NC_IS_IP_PHONE) != 0 && (((Node)object).getCapabilities() & (Node.NC_IS_SNMP | Node.NC_IS_NATIVE_AGENT)) == 0)
+                     return imgNodePhone;
                   if ((((Node)object).getCapabilities() & Node.NC_IS_BRIDGE) != 0)
                      return imgNodeSwitch;
                   if ((((Node)object).getCapabilities() & Node.NC_IS_ROUTER) != 0)
@@ -353,6 +357,7 @@ public class MapLabelProvider extends LabelProvider implements IFigureProvider, 
       imgNodeSwitch.dispose();
       imgNodeRouter.dispose();
       imgNodePrinter.dispose();
+      imgNodePhone.dispose();
       imgSubnet.dispose();
       imgService.dispose();
       imgCircuit.dispose();

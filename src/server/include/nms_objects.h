@@ -4680,6 +4680,18 @@ public:
    void setProductCode(const TCHAR *code) { lockProperties(); m_productCode = code; setModified(MODIFY_NODE_PROPERTIES); unlockProperties(); }
    void setSerialNumber(const TCHAR *serialNumber) { lockProperties(); m_serialNumber = serialNumber; setModified(MODIFY_NODE_PROPERTIES); unlockProperties(); }
 
+   /** Positive remote phone evidence must not replace directly managed identity. */
+   void markNeighborPhone()
+   {
+      lockProperties();
+      if (!m_isDeleted && !(m_capabilities & (NC_IS_NATIVE_AGENT | NC_IS_SNMP | NC_IS_IP_PHONE)))
+      {
+         m_capabilities |= NC_IS_IP_PHONE;
+         setModified(MODIFY_NODE_PROPERTIES);
+      }
+      unlockProperties();
+   }
+
    uint64_t getCapabilities() const { return m_capabilities; }
    void setCapability(uint64_t flag)
    {

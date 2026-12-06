@@ -32,6 +32,7 @@
 #include <testtools.h>
 #include "../../src/server/core/lldp_recovery.h"
 #include "../../src/server/core/lldp_identity.h"
+#include "../../src/server/core/neighbor_evidence.h"
 
 void TestAICheckLogic();
 void TestAIMemoryPromptBlock();
@@ -171,6 +172,22 @@ static void TestLLDPManagementAddresses()
    EndTest();
 }
 
+static void TestPhoneEvidence()
+{
+   StartTest(_T("Phone evidence from remote LLDP/CDP/MED capabilities"));
+   SNMP_Variable value;
+   value.setValueFromString(ASN_INTEGER, _T("3"));
+   Assert(MEDTelephone(&value));
+   AssertFalse(LLDPTelephone(&value));
+   value.setValueFromString(ASN_INTEGER, _T("4"));
+   AssertFalse(MEDTelephone(&value));
+   AssertFalse(CDPTelephone(&value));
+   AssertFalse(MEDTelephone(nullptr));
+   AssertFalse(LLDPTelephone(nullptr));
+   AssertFalse(CDPTelephone(nullptr));
+   EndTest();
+}
+
 /**
  * main()
  */
@@ -192,6 +209,7 @@ int main(int argc, char *argv[])
    TestLLDPRecovery();
    TestLLDPIdentity();
    TestLLDPManagementAddresses();
+   TestPhoneEvidence();
    StartTest(_T("LLDP stable link preference"));
    Assert(PreferLLDPLink(true, 5, 20, 1, false, 0, 10, 1));
    Assert(PreferLLDPLink(true, 2, 20, 1, true, 4, 10, 1));
