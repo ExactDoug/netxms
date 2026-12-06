@@ -42,6 +42,7 @@ public class DCIContainerFigure extends DecorationLayerAbstractFigure
 	private LinkDciValueProvider dciValueProvider;
 	private NetworkMapDCIContainer container;
 	private Label label;
+   private MapLabelProvider labelProvider;
 	Color borderColor;
 	Color backgroundColor;
 	
@@ -54,6 +55,7 @@ public class DCIContainerFigure extends DecorationLayerAbstractFigure
 	   super(container, viewer);
 
 		this.container = container;
+      this.labelProvider = labelProvider;
 		dciValueProvider = LinkDciValueProvider.getInstance();		
 		String text = dciValueProvider.getDciDataAsString(container.getDciAsList());
       
@@ -95,6 +97,16 @@ public class DCIContainerFigure extends DecorationLayerAbstractFigure
 
       gc.setBackgroundColor(backgroundColor);
       gc.fillRoundRectangle(label.getBounds(), 8, 8);
+   }
+
+   /**
+    * @see org.netxms.nxmc.modules.networkmaps.widgets.helpers.DecorationLayerAbstractFigure#updateFonts()
+    */
+   @Override
+   public void updateFonts()
+   {
+      label.setFont(labelProvider.getTitleFont());
+      refresh();
    }
 
    public void refresh()

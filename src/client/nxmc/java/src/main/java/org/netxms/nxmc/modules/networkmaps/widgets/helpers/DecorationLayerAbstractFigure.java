@@ -198,6 +198,15 @@ public abstract class DecorationLayerAbstractFigure extends Figure implements Mo
 	public abstract void refresh();
 
    /**
+    * Apply the fonts of the map's current zoom level. The map calls this when the zoom moves into another zoom level bucket,
+    * because decoration figures are not part of the graph and are not rebuilt then. Figures whose fonts do not depend on the
+    * zoom level do nothing.
+    */
+   public void updateFonts()
+   {
+   }
+
+   /**
     * Notify that element has been changed (moved or resized)
     */
    protected void notifyElementChanged()
