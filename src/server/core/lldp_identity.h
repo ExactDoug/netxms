@@ -92,4 +92,17 @@ static inline bool DecodeLLDPManagementAddress(const SNMP_ObjectId& oid, bool v2
    return true;
 }
 
+/** Prefer stronger identity, then a stable object/interface tie-break. */
+static inline bool PreferLLDPLink(bool aZone, int aRank, uint32_t aNode, uint32_t aIf,
+      bool bZone, int bRank, uint32_t bNode, uint32_t bIf)
+{
+   if (aZone != bZone)
+      return aZone;
+   if (aRank != bRank)
+      return aRank < bRank;
+   if (aNode != bNode)
+      return aNode < bNode;
+   return aIf < bIf;
+}
+
 #endif

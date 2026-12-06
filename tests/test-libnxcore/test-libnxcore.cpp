@@ -192,6 +192,13 @@ int main(int argc, char *argv[])
    TestLLDPRecovery();
    TestLLDPIdentity();
    TestLLDPManagementAddresses();
+   StartTest(_T("LLDP stable link preference"));
+   Assert(PreferLLDPLink(true, 5, 20, 1, false, 0, 10, 1));
+   Assert(PreferLLDPLink(true, 2, 20, 1, true, 4, 10, 1));
+   Assert(PreferLLDPLink(true, 2, 10, 2, true, 2, 20, 1));
+   Assert(PreferLLDPLink(true, 2, 10, 1, true, 2, 10, 2));
+   AssertFalse(PreferLLDPLink(true, 2, 10, 1, true, 2, 10, 1));
+   EndTest();
 
    return 0;
 }
