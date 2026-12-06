@@ -322,6 +322,12 @@ public class ExtendedGraphViewer extends GraphViewer
                return;
             figureZoomIndex = zoomIndex;
             ExtendedGraphViewer.this.refresh(true);
+
+            // Decorations (group boxes, DCI containers) are not part of the graph and refresh() does not rebuild them, so they
+            // kept the fonts of the zoom level the map was opened at: a map opened zoomed out kept its enlarged titles when
+            // zoomed in, until the map was opened again.
+            for(DecorationLayerAbstractFigure f : decorationFigures.values())
+               f.updateFonts();
          }
       });
 

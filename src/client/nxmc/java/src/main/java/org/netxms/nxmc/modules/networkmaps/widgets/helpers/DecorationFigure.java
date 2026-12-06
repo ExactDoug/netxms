@@ -280,6 +280,20 @@ public class DecorationFigure extends DecorationLayerAbstractFigure
 		}
 	}
 
+   /**
+    * @see org.netxms.nxmc.modules.networkmaps.widgets.helpers.DecorationLayerAbstractFigure#updateFonts()
+    */
+   @Override
+   public void updateFonts()
+   {
+      if (label == null)
+         return; // image decorations have no title
+      label.setFont(labelProvider.getTitleFont());
+      Dimension d = label.getPreferredSize();
+      label.setSize(d.width + LABEL_MARGIN * 2, d.height + 2);
+      repaint();
+   }
+
 	/**
 	 * Refresh figure
 	 */
