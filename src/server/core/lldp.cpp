@@ -415,19 +415,21 @@ static void ReadLLDPPhoneEvidence(SNMP_Transport *snmp, StringObjectMap<SNMP_Var
    const SNMP_ObjectId chassisPrefix = v2 ?
       SNMP_ObjectId({1,3,111,2,802,1,1,13,1,4,1,1,6}) :
       SNMP_ObjectId({1,0,8802,1,1,2,1,4,1,1,5});
+   bool medAvailable = false;
    if (!v2)
    {
+      unsigned int medRows = 0;
       // A separate walk supplies MED rows; only attempt missing instances
       // when this agent actually exposes the remote MED class column.
       uint32_t result = SnmpWalk(snmp, L".1.0.8802.1.1.2.1.5.4795.1.3.1.1.3",
-         [&cache](SNMP_Variable *v) -> uint32_t
+         [&cache, &medRows](SNMP_Variable *v) -> uint32_t
          {
             TCHAR key[MAX_OID_LEN * 6];
             cache.set(v->getName().toString(key, MAX_OID_LEN * 6), new SNMP_Variable(std::move(*v)));
+            medRows++;
             return SNMP_ERR_SUCCESS;
          });
-      if (result != SNMP_ERR_SUCCESS)
-         return;
+      medAvailable = (result == SNMP_ERR_SUCCESS) && (medRows > 0);
    }
    for(int i = 0; i < keys.size(); i++)
    {
@@ -440,7 +442,7 @@ static void ReadLLDPPhoneEvidence(SNMP_Transport *snmp, StringObjectMap<SNMP_Var
       SNMP_ObjectId capability(oid);
       capability.changeElement(v2 ? 12 : 10, v2 ? 13 : 12);
       CacheNeighborField(snmp, cache, capability, budget);
-      if (!v2 && !LLDPTelephone(NeighborCachedField(cache, capability)))
+      if (medAvailable && !LLDPTelephone(NeighborCachedField(cache, capability)))
          CacheNeighborField(snmp, cache, MEDClassOID(row), budget);
    }
 }
