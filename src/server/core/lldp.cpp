@@ -22,6 +22,8 @@
 
 #include "nxcore.h"
 #include "lldp_recovery.h"
+#include "lldp_identity.h"
+#include <algorithm>
 
 /**
  * Get LLDP chassis ID subtype value as text
@@ -356,7 +358,7 @@ static const SNMP_Variable *GetVariableFromCache(uint32_t *oid, size_t oidLen, c
 /**
  * Read LLDP remote device table
  */
-static StringObjectMap<SNMP_Variable> *ReadLLDPRemoteTable(Node *node, bool lldpMibV2)
+static StringObjectMap<SNMP_Variable> *ReadLLDPRemoteTable(Node *node, bool lldpMibV2, LLDPManagementAddressTable& managementAddresses)
 {
    // Entire table should be cached before processing because some devices (D-Link for example)
    // do not allow GET requests for table elements
@@ -383,6 +385,21 @@ static StringObjectMap<SNMP_Variable> *ReadLLDPRemoteTable(Node *node, bool lldp
       if (connections->size() > 0)
       {
          nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, _T("%d entries in %s connection database for node %s [%u]"), connections->size(), LLDP_MIB_NAME(lldpMibV2), node->getName(), node->getId());
+         if (walkResult == SNMP_ERR_SUCCESS)
+         {
+            uint32_t result = SnmpWalk(snmp, LLDP_OID(L"1.4.2.1.3", lldpMibV2),
+               [&managementAddresses, lldpMibV2](SNMP_Variable *v) -> uint32_t
+               {
+                  LLDPRowKey row;
+                  InetAddress address;
+                  if (DecodeLLDPManagementAddress(v->getName(), lldpMibV2, &row, &address))
+                     managementAddresses[row].push_back(address);
+                  return SNMP_ERR_SUCCESS;
+               });
+            // An interrupted walk cannot establish that all addresses agree.
+            if (result != SNMP_ERR_SUCCESS)
+               managementAddresses.clear();
+         }
       }
       else
       {
@@ -457,57 +474,143 @@ static shared_ptr<AccessPoint> FindRemoteAccessPoint(Node *node, const SNMP_Vari
 /**
  * Find remote node by chassis ID (byte form) and fallback sysName.
  */
-static shared_ptr<Node> FindRemoteLldpNode(Node *node, uint32_t idSubType, const BYTE *chassisId, size_t chassisIdLen, const TCHAR *sysName)
+static shared_ptr<Node> FindRemoteLldpNode(Node *node, uint32_t idSubType, const BYTE *chassisId, size_t chassisIdLen,
+      const TCHAR *sysName, const MacAddress& portMac, const InetAddress& chassisAddress,
+      const std::vector<InetAddress>& managementAddresses, int *rank = nullptr)
 {
-   // Build LLDP ID for remote system
    String remoteId = BuildLldpId(idSubType, chassisId, chassisIdLen);
-   shared_ptr<Node> remoteNode = FindNodeByLLDPId(remoteId);
+   const int32_t zone = node->getZoneUIN();
 
-   // Try to find node by interface MAC address if chassis ID type is "MAC address"
-   if ((remoteNode == nullptr) && (idSubType == 4) && (chassisIdLen >= 6))
+   // Preserve the existing chassis-MAC interpretation, including textual MACs.
+   MacAddress chassisMac;
+   if ((idSubType == 4) && (chassisIdLen >= 6))
    {
-      // Some devices (definitely seen on Mikrotik) report chassisIdSubtype as 4 (MAC address)
-      // but actually encode it not as 6 bytes value but in textual form (like 00:04:F2:E7:05:47).
-      MacAddress macAddr;
       if (chassisIdLen > 8)
       {
          char buffer[64];
          size_t n = MIN(chassisIdLen, sizeof(buffer) - 1);
          memcpy(buffer, chassisId, n);
          buffer[n] = 0;
-         macAddr = MacAddress::parse(buffer);
+         chassisMac = MacAddress::parse(buffer);
       }
       else
       {
-         macAddr = MacAddress(chassisId, chassisIdLen);
+         chassisMac = MacAddress(chassisId, chassisIdLen);
       }
-      nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, _T("FindRemoteLldpNode(%s [%u]): remoteIdSubType=%s(%u) remoteId=%s: FindNodeByLLDPId failed, fallback to interface MAC address (\"%s\")"),
-               node->getName(), node->getId(), ChassisIdSubtypeAsText(idSubType), idSubType, remoteId.cstr(), macAddr.toString().cstr());
-      remoteNode = FindNodeByMAC(macAddr);
    }
 
-   // Try to find node by sysName as fallback
-   if ((remoteNode == nullptr) && (sysName != nullptr))
+   // Each source contributes an independent candidate. Prefer a candidate
+   // in the reporting node's zone; within a zone retain source rank.
+   shared_ptr<Node> candidates[6];
+   candidates[0] = FindNodeByLLDPId(zone, remoteId);
+   if (chassisMac.isValid())
+      candidates[1] = FindNodeByMAC(chassisMac);
+   if (portMac.isValid())
    {
-      nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, _T("FindRemoteLldpNode(%s [%u]): remoteIdSubType=%s(%u) remoteId=%s: FindNodeByLLDPId and FindNodeByMAC failed, fallback to sysName (\"%s\")"),
-               node->getName(), node->getId(), ChassisIdSubtypeAsText(idSubType), idSubType, remoteId.cstr(), sysName);
-      remoteNode = FindNodeBySysName(sysName);
+      auto candidate = FindNodeByMAC(portMac);
+      if ((candidate != nullptr) && (candidate->getZoneUIN() == zone))
+         candidates[2] = candidate;
+   }
+   auto findAddressCandidate = [&](const InetAddress& address) -> shared_ptr<Node>
+   {
+      if (!address.isValidUnicast())
+         return shared_ptr<Node>();
+      auto candidate = FindNodeByIP(zone, false, address);
+      if ((candidate == nullptr) || candidate->isDeleted() || (candidate->getZoneUIN() != zone) || (candidate->getId() == node->getId()))
+         return shared_ptr<Node>();
+      bool known = false;
+      bool matched = false;
+      if (chassisMac.isValid() || portMac.isValid())
+      {
+         auto interfaces = candidate->getChildren(OBJECT_INTERFACE);
+         for(int i = 0; i < interfaces->size(); i++)
+         {
+            auto iface = static_pointer_cast<Interface>(interfaces->getShared(i));
+            if (iface->isDeleted())
+               continue;
+            MacAddress mac = iface->getMacAddress();
+            if (!mac.isValid() || mac.isBroadcast() || mac.isMulticast())
+               continue;
+            known = true;
+            if ((chassisMac.isValid() && mac.equals(chassisMac)) || (portMac.isValid() && mac.equals(portMac)))
+               matched = true;
+         }
+      }
+      if (!known || matched)
+         return candidate;
+      nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, L"FindRemoteLldpNode(%s [%u]): rejected address %s (node %u): announced MAC does not match known interface MACs",
+         node->getName(), node->getId(), address.toString().cstr(), candidate->getId());
+      return shared_ptr<Node>();
+   };
+   candidates[3] = findAddressCandidate(chassisAddress);
+   for(const InetAddress& address : managementAddresses)
+   {
+      auto candidate = findAddressCandidate(address);
+      if (candidate == nullptr)
+         continue;
+      if ((candidates[4] != nullptr) && (candidates[4]->getId() != candidate->getId()))
+      {
+         nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, L"FindRemoteLldpNode(%s [%u]): conflicting management addresses resolve to nodes %u and %u; ignoring management-address source",
+            node->getName(), node->getId(), candidates[4]->getId(), candidate->getId());
+         candidates[4].reset();
+         break;
+      }
+      candidates[4] = candidate;
+   }
+   candidates[5] = FindNodeBySysName(zone, sysName);
+
+   const wchar_t *sources[] = { L"LLDP ID", L"chassis MAC", L"port MAC", L"chassis address", L"management address", L"system name" };
+   shared_ptr<Node> selected;
+   int selectedRank = -1;
+   for(int i = 0; i < 6; i++)
+   {
+      const auto& candidate = candidates[i];
+      if ((candidate == nullptr) || candidate->isDeleted() || (candidate->getId() == node->getId()))
+         continue;
+      if ((selected == nullptr) || ((selected->getZoneUIN() != zone) && (candidate->getZoneUIN() == zone)))
+      {
+         selected = candidate;
+         selectedRank = i;
+      }
    }
 
-   return remoteNode;
+   if (selected != nullptr)
+   {
+      for(int i = 0; i < 6; i++)
+      {
+         const auto& candidate = candidates[i];
+         if ((candidate != nullptr) && !candidate->isDeleted() && (candidate->getId() != selected->getId()))
+            nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, L"FindRemoteLldpNode(%s [%u]): conflicting %s candidate %u (zone %d); selected %s candidate %u (zone %d)",
+               node->getName(), node->getId(), sources[i], candidate->getId(), candidate->getZoneUIN(),
+               sources[selectedRank], selected->getId(), selected->getZoneUIN());
+      }
+   }
+   if (rank != nullptr)
+      *rank = selectedRank;
+   return selected;
 }
 
 /**
  * Find remote node (SNMP variant)
  */
-static shared_ptr<Node> FindRemoteNode(Node *node, const SNMP_Variable *lldpRemChassisId, const SNMP_Variable *lldpRemChassisIdSubtype, const SNMP_Variable *lldpRemSysName)
+static shared_ptr<Node> FindRemoteNode(Node *node, const SNMP_Variable *lldpRemChassisId, const SNMP_Variable *lldpRemChassisIdSubtype,
+      const SNMP_Variable *lldpRemSysName, const SNMP_Variable *lldpRemPortId, const SNMP_Variable *lldpRemPortIdSubtype,
+      const LLDPManagementAddressTable& managementAddresses, bool v2, int *rank = nullptr)
 {
    TCHAR sysName[256] = _T("");
    if (lldpRemSysName != nullptr)
       lldpRemSysName->getValueAsString(sysName, 256);
    Trim(sysName);
-   return FindRemoteLldpNode(node, lldpRemChassisIdSubtype->getValueAsUInt(),
-            lldpRemChassisId->getValue(), lldpRemChassisId->getValueLength(), (lldpRemSysName != nullptr) ? sysName : nullptr);
+   const uint32_t subtype = lldpRemChassisIdSubtype->getValueAsUInt();
+   const InetAddress address = (subtype == 5) ?
+      DecodeLLDPNetworkAddress(lldpRemChassisId->getValue(), lldpRemChassisId->getValueLength()) : InetAddress();
+   const MacAddress portMac = (lldpRemPortIdSubtype->getValueAsUInt() == 3) ?
+      DecodeLLDPMacAddress(lldpRemPortId->getValue(), lldpRemPortId->getValueLength()) : MacAddress();
+   auto addresses = managementAddresses.find(LLDPRemoteRowKey(lldpRemChassisId->getName(), v2));
+   const std::vector<InetAddress> empty;
+   return FindRemoteLldpNode(node, subtype, lldpRemChassisId->getValue(), lldpRemChassisId->getValueLength(),
+      (lldpRemSysName != nullptr) ? sysName : nullptr, portMac, address,
+      (addresses != managementAddresses.end()) ? addresses->second : empty, rank);
 }
 
 /**
@@ -515,7 +618,8 @@ static shared_ptr<Node> FindRemoteNode(Node *node, const SNMP_Variable *lldpRemC
  */
 static uint32_t FindLocalInterfaceOnRemoteNode(Node *thisNode, Node *remoteNode, bool lldpv2mib)
 {
-   StringObjectMap<SNMP_Variable> *connections = ReadLLDPRemoteTable(remoteNode, lldpv2mib);
+   LLDPManagementAddressTable managementAddresses;
+   StringObjectMap<SNMP_Variable> *connections = ReadLLDPRemoteTable(remoteNode, lldpv2mib, managementAddresses);
    if (connections == nullptr)
    {
       nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, _T("FindLocalInterfaceOnRemoteNode(%s [%u]): cannot get %s remote table from node %s [%u]"),
@@ -573,7 +677,7 @@ static uint32_t FindLocalInterfaceOnRemoteNode(Node *thisNode, Node *remoteNode,
          continue;
       }
 
-      shared_ptr<Node> node = FindRemoteNode(remoteNode, lldpRemChassisId, lldpRemChassisIdSubtype, lldpRemSysName);
+      shared_ptr<Node> node = FindRemoteNode(remoteNode, lldpRemChassisId, lldpRemChassisIdSubtype, lldpRemSysName, lldpRemPortId, lldpRemPortIdSubtype, managementAddresses, lldpv2mib);
       if ((node == nullptr) || (node->getId() != thisNode->getId()))
          continue;
 
@@ -733,7 +837,30 @@ static uint32_t FindLocalInterfaceIndex(Node *node, const SNMP_ObjectId& oid, bo
 /**
  * Process LLDP connection database entry
  */
-static void ProcessLLDPConnectionEntry(Node *node, const StringObjectMap<SNMP_Variable>& connections, bool lldpMibVersion2, SNMP_Variable *lldpRemChassisId, LinkLayerNeighbors *nbs)
+struct RankedLLDPLink
+{
+   LL_NEIGHBOR_INFO info;
+   bool inZone;
+   int rank;
+};
+
+static void SubmitLLDPLinks(LinkLayerNeighbors *nbs, std::vector<RankedLLDPLink>& links)
+{
+   std::sort(links.begin(), links.end(), [](const RankedLLDPLink& a, const RankedLLDPLink& b)
+   {
+      if (PreferLLDPLink(a.inZone, a.rank, a.info.objectId, a.info.ifRemote,
+                         b.inZone, b.rank, b.info.objectId, b.info.ifRemote))
+         return true;
+      if (PreferLLDPLink(b.inZone, b.rank, b.info.objectId, b.info.ifRemote,
+                         a.inZone, a.rank, a.info.objectId, a.info.ifRemote))
+         return false;
+      return a.info.ifLocal < b.info.ifLocal;
+   });
+   for(const auto& link : links)
+      nbs->addConnection(link.info);
+}
+
+static void ProcessLLDPConnectionEntry(Node *node, const StringObjectMap<SNMP_Variable>& connections, bool lldpMibVersion2, SNMP_Variable *lldpRemChassisId, std::vector<RankedLLDPLink>& links, const LLDPManagementAddressTable& managementAddresses)
 {
 	const SNMP_ObjectId& oid = lldpRemChassisId->getName();
 
@@ -778,7 +905,8 @@ static void ProcessLLDPConnectionEntry(Node *node, const StringObjectMap<SNMP_Va
 
 	if ((lldpRemChassisIdSubtype != nullptr) && (lldpRemPortId != nullptr) && (lldpRemPortIdSubtype != nullptr))
    {
-	   shared_ptr<Node> remoteNode = FindRemoteNode(node, lldpRemChassisId, lldpRemChassisIdSubtype, lldpRemSysName);
+	   int rank = -1;
+      shared_ptr<Node> remoteNode = FindRemoteNode(node, lldpRemChassisId, lldpRemChassisIdSubtype, lldpRemSysName, lldpRemPortId, lldpRemPortIdSubtype, managementAddresses, lldpMibVersion2, &rank);
 		if (remoteNode != nullptr)
 		{
 	      nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, _T("ProcessLLDPConnectionEntry(%s [%u], %s): remoteNode=%s [%u]"), node->getName(), node->getId(), LLDP_MIB_NAME(lldpMibVersion2), remoteNode->getName(), remoteNode->getId());
@@ -816,8 +944,8 @@ static void ProcessLLDPConnectionEntry(Node *node, const StringObjectMap<SNMP_Va
 			info.isPtToPt = true;
 			info.protocol = LL_PROTO_LLDP;
          info.isCached = false;
-			nbs->addConnection(info);
-         nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, _T("ProcessLLDPConnectionEntry(%s [%u], %s): added connection: objectId=%u (node) ifRemote=%u ifLocal=%u"),
+			links.push_back({info, remoteNode->getZoneUIN() == node->getZoneUIN(), rank});
+         nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, _T("ProcessLLDPConnectionEntry(%s [%u], %s): candidate connection: objectId=%u (node) ifRemote=%u ifLocal=%u"),
             node->getName(), node->getId(), LLDP_MIB_NAME(lldpMibVersion2), info.objectId, info.ifRemote, info.ifLocal);
 		}
 		else
@@ -832,8 +960,8 @@ static void ProcessLLDPConnectionEntry(Node *node, const StringObjectMap<SNMP_Va
 	         info.isPtToPt = true;
 	         info.protocol = LL_PROTO_LLDP;
 	         info.isCached = false;
-	         nbs->addConnection(info);
-	         nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, _T("ProcessLLDPConnectionEntry(%s [%u], %s): added connection: objectId=%u (access point) ifLocal=%u"),
+	         links.push_back({info, false, 6});
+	         nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, _T("ProcessLLDPConnectionEntry(%s [%u], %s): candidate connection: objectId=%u (access point) ifLocal=%u"),
 	            node->getName(), node->getId(), LLDP_MIB_NAME(lldpMibVersion2), info.objectId, info.ifLocal);
 		   }
 		   else
@@ -853,9 +981,10 @@ static void ProcessLLDPConnectionEntry(Node *node, const StringObjectMap<SNMP_Va
 /**
  * Add LLDP-discovered neighbors using specific LLDP MIB version
  */
-static void AddLLDPNeighbors(Node *node, LinkLayerNeighbors *nbs, bool lldpMibVersion2)
+static void AddLLDPNeighbors(Node *node, std::vector<RankedLLDPLink>& links, bool lldpMibVersion2)
 {
-   StringObjectMap<SNMP_Variable> *connections = ReadLLDPRemoteTable(node, lldpMibVersion2);
+   LLDPManagementAddressTable managementAddresses;
+   StringObjectMap<SNMP_Variable> *connections = ReadLLDPRemoteTable(node, lldpMibVersion2, managementAddresses);
    if (connections == nullptr)
       return;
 
@@ -869,7 +998,7 @@ static void AddLLDPNeighbors(Node *node, LinkLayerNeighbors *nbs, bool lldpMibVe
       if (_tcsncmp(oid, oidPrefix, oidPrefixLen))
          continue;
       SNMP_Variable *var = connections->get(oid);
-      ProcessLLDPConnectionEntry(node, *connections, lldpMibVersion2, var, nbs);
+      ProcessLLDPConnectionEntry(node, *connections, lldpMibVersion2, var, links, managementAddresses);
    }
    delete connections;
 }
@@ -884,9 +1013,11 @@ void AddLLDPNeighbors(Node *node, LinkLayerNeighbors *nbs)
 
 	nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, _T("Collecting LLDP topology information for node %s [%u]"), node->getName(), node->getId());
 
-	AddLLDPNeighbors(node, nbs, false);
+	std::vector<RankedLLDPLink> links;
+   AddLLDPNeighbors(node, links, false);
 	if (node->isLLDPV2MIBSupported())
-	   AddLLDPNeighbors(node, nbs, true);
+	   AddLLDPNeighbors(node, links, true);
+   SubmitLLDPLinks(nbs, links);
 
 	nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, _T("Finished collecting LLDP topology information for node %s [%u]"), node->getName(), node->getId());
 }
@@ -1033,12 +1164,13 @@ void AddLLDPNeighborsFromAgent(Node *node, LinkLayerNeighbors *nbs)
    int cPortDescr = table->getColumnIndex(L"PORT_DESCRIPTION");
 
    if ((cLocalIfIndex < 0) || (cLocalIfName < 0) || (cChassisIdSubtype < 0) || (cChassisId < 0) ||
-       (cSysName < 0) || (cPortIdSubtype < 0) || (cPortId < 0))
+       (cPortIdSubtype < 0) || (cPortId < 0))
    {
       nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, L"AddLLDPNeighborsFromAgent(%s [%u]): LLDP.Neighbors is missing required columns", node->getName(), node->getId());
       return;
    }
 
+   std::vector<RankedLLDPLink> links;
    for(int r = 0; r < table->getNumRows(); r++)
    {
       uint32_t localIfIndex = table->getAsUInt(r, cLocalIfIndex);
@@ -1058,7 +1190,7 @@ void AddLLDPNeighborsFromAgent(Node *node, LinkLayerNeighbors *nbs)
 
       uint32_t chassisIdSubtype = table->getAsUInt(r, cChassisIdSubtype);
       const TCHAR *chassisIdStr = table->getAsString(r, cChassisId);
-      const TCHAR *sysName = table->getAsString(r, cSysName);
+      const TCHAR *sysName = (cSysName >= 0) ? table->getAsString(r, cSysName) : nullptr;
 
       BYTE chassisIdBytes[256];
       size_t chassisIdLen = LldpTextToBytes(chassisIdStr, chassisIdBytes, sizeof(chassisIdBytes));
@@ -1069,16 +1201,26 @@ void AddLLDPNeighborsFromAgent(Node *node, LinkLayerNeighbors *nbs)
       info.protocol = LL_PROTO_LLDP;
       info.isCached = false;
 
-      shared_ptr<Node> remoteNode = FindRemoteLldpNode(node, chassisIdSubtype, chassisIdBytes, chassisIdLen, sysName);
+      uint32_t portIdSubtype = table->getAsUInt(r, cPortIdSubtype);
+      const TCHAR *portIdStr = table->getAsString(r, cPortId);
+      BYTE portIdBytes[1024];
+      size_t portIdLen = LldpTextToBytes(portIdStr, portIdBytes, sizeof(portIdBytes));
+
+      // The lldpd subagent supplies textual identifiers, not SNMP octets.
+      MacAddress portMac = ((portIdSubtype == 3) && (portIdStr != nullptr)) ?
+         MacAddress::parse(portIdStr) : MacAddress();
+      if (portMac.isBroadcast() || portMac.isMulticast())
+         portMac = MacAddress();
+      InetAddress chassisAddress = ((chassisIdSubtype == 5) && (chassisIdStr != nullptr)) ?
+         InetAddress::parse(chassisIdStr) : InetAddress();
+
+      int rank = -1;
+      shared_ptr<Node> remoteNode = FindRemoteLldpNode(node, chassisIdSubtype, chassisIdBytes, chassisIdLen, sysName, portMac, chassisAddress, {}, &rank);
       if (remoteNode != nullptr)
       {
-         uint32_t portIdSubtype = table->getAsUInt(r, cPortIdSubtype);
-         const TCHAR *portIdStr = table->getAsString(r, cPortId);
-
-         BYTE portIdBytes[1024];
-         size_t portIdLen = LldpTextToBytes(portIdStr, portIdBytes, sizeof(portIdBytes));
-
-         shared_ptr<Interface> ifRemote = FindRemoteInterface(remoteNode.get(), portIdSubtype, portIdBytes, portIdLen);
+         shared_ptr<Interface> ifRemote = portMac.isValid() ? remoteNode->findInterfaceByMAC(portMac) : shared_ptr<Interface>();
+         if (ifRemote == nullptr)
+            ifRemote = FindRemoteInterface(remoteNode.get(), portIdSubtype, portIdBytes, portIdLen);
          if ((ifRemote == nullptr) && (cPortDescr >= 0))
          {
             const TCHAR *portDescr = table->getAsString(r, cPortDescr);
@@ -1088,8 +1230,8 @@ void AddLLDPNeighborsFromAgent(Node *node, LinkLayerNeighbors *nbs)
 
          info.objectId = remoteNode->getId();
          info.ifRemote = (ifRemote != nullptr) ? ifRemote->getIfIndex() : 0;
-         nbs->addConnection(info);
-         nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, L"AddLLDPNeighborsFromAgent(%s [%u]): added connection: ifLocal=%u objectId=%u (node) ifRemote=%u",
+         links.push_back({info, remoteNode->getZoneUIN() == node->getZoneUIN(), rank});
+         nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, L"AddLLDPNeighborsFromAgent(%s [%u]): candidate connection: ifLocal=%u objectId=%u (node) ifRemote=%u",
                   node->getName(), node->getId(), info.ifLocal, info.objectId, info.ifRemote);
       }
       else
@@ -1099,8 +1241,8 @@ void AddLLDPNeighborsFromAgent(Node *node, LinkLayerNeighbors *nbs)
          {
             info.objectId = ap->getId();
             info.ifRemote = 1;
-            nbs->addConnection(info);
-            nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, L"AddLLDPNeighborsFromAgent(%s [%u]): added connection: ifLocal=%u objectId=%u (access point)",
+            links.push_back({info, false, 6});
+            nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, L"AddLLDPNeighborsFromAgent(%s [%u]): candidate connection: ifLocal=%u objectId=%u (access point)",
                      node->getName(), node->getId(), info.ifLocal, info.objectId);
          }
          else
@@ -1111,5 +1253,6 @@ void AddLLDPNeighborsFromAgent(Node *node, LinkLayerNeighbors *nbs)
       }
    }
 
+   SubmitLLDPLinks(nbs, links);
    nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, L"Finished collecting agent LLDP topology information for node %s [%u]", node->getName(), node->getId());
 }

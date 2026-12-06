@@ -982,6 +982,34 @@ shared_ptr<Node> NXCORE_EXPORTABLE FindNodeByLLDPId(const TCHAR *lldpId)
 }
 
 /**
+ * Prefer a unique LLDP ID within the reporting node's zone.
+ * Preserve the legacy global lookup only when there is no local candidate.
+ */
+shared_ptr<Node> FindNodeByLLDPId(int32_t zoneUIN, const TCHAR *lldpId)
+{
+   if ((lldpId == nullptr) || (lldpId[0] == 0))
+      return shared_ptr<Node>();
+   auto objects = g_idxNodeById.findAll(LldpIdComparator, lldpId);
+   shared_ptr<Node> local;
+   shared_ptr<Node> global;
+   for(int i = 0; i < objects->size(); i++)
+   {
+      auto node = static_pointer_cast<Node>(objects->getShared(i));
+      if (node->isDeleted())
+         continue;
+      if (global == nullptr)
+         global = node;
+      if (node->getZoneUIN() == zoneUIN)
+      {
+         if (local != nullptr)
+            return shared_ptr<Node>(); // ambiguous in the local zone
+         local = node;
+      }
+   }
+   return (local != nullptr) ? local : global;
+}
+
+/**
  * SNMP sysName comparator
  */
 static bool SysNameComparator(NetObj *object, const TCHAR *sysName)
@@ -1002,6 +1030,35 @@ shared_ptr<Node> NXCORE_EXPORTABLE FindNodeBySysName(const TCHAR *sysName)
    unique_ptr<SharedObjectArray<NetObj>> objects = g_idxNodeById.findAll(SysNameComparator, sysName);
    shared_ptr<Node> node = (objects->size() == 1) ? static_pointer_cast<Node>(objects->getShared(0)) : shared_ptr<Node>();
    return node;
+}
+
+/**
+ * Prefer a unique system name within the reporting node's zone.
+ * If the local zone contains no match, require global uniqueness.
+ */
+shared_ptr<Node> FindNodeBySysName(int32_t zoneUIN, const TCHAR *sysName)
+{
+   if ((sysName == nullptr) || (sysName[0] == 0))
+      return shared_ptr<Node>();
+   auto objects = g_idxNodeById.findAll(SysNameComparator, sysName);
+   shared_ptr<Node> local;
+   shared_ptr<Node> global;
+   int count = 0;
+   for(int i = 0; i < objects->size(); i++)
+   {
+      auto node = static_pointer_cast<Node>(objects->getShared(i));
+      if (node->isDeleted())
+         continue;
+      global = node;
+      count++;
+      if (node->getZoneUIN() == zoneUIN)
+      {
+         if (local != nullptr)
+            return shared_ptr<Node>(); // ambiguous in the local zone
+         local = node;
+      }
+   }
+   return (local != nullptr) ? local : ((count == 1) ? global : shared_ptr<Node>());
 }
 
 /**
