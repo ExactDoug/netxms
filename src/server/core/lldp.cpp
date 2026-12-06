@@ -23,6 +23,7 @@
 #include "nxcore.h"
 #include "lldp_recovery.h"
 #include "lldp_identity.h"
+#include "neighbor_evidence.h"
 #include <algorithm>
 
 /**
@@ -358,7 +359,55 @@ static const SNMP_Variable *GetVariableFromCache(uint32_t *oid, size_t oidLen, c
 /**
  * Read LLDP remote device table
  */
-static StringObjectMap<SNMP_Variable> *ReadLLDPRemoteTable(Node *node, bool lldpMibV2, LLDPManagementAddressTable& managementAddresses)
+static SNMP_ObjectId MEDClassOID(const LLDPRowKey& row)
+{
+   std::vector<uint32_t> oid = {1,0,8802,1,1,2,1,5,4795,1,3,1,1,3};
+   oid.insert(oid.end(), row.begin(), row.end());
+   return SNMP_ObjectId(oid.data(), oid.size());
+}
+
+/**
+ * Collect only remote advertised capabilities, never the switch's own
+ * voice VLAN or local MED configuration. Recover omitted cells by exact GET.
+ */
+static void ReadLLDPPhoneEvidence(SNMP_Transport *snmp, StringObjectMap<SNMP_Variable>& cache, bool v2)
+{
+   unsigned int budget = 256;
+   StringList keys = cache.keys();
+   const SNMP_ObjectId chassisPrefix = v2 ?
+      SNMP_ObjectId({1,3,111,2,802,1,1,13,1,4,1,1,6}) :
+      SNMP_ObjectId({1,0,8802,1,1,2,1,4,1,1,5});
+   if (!v2)
+   {
+      // A separate walk supplies MED rows; only attempt missing instances
+      // when this agent actually exposes the remote MED class column.
+      uint32_t result = SnmpWalk(snmp, L".1.0.8802.1.1.2.1.5.4795.1.3.1.1.3",
+         [&cache](SNMP_Variable *v) -> uint32_t
+         {
+            TCHAR key[MAX_OID_LEN * 6];
+            cache.set(v->getName().toString(key, MAX_OID_LEN * 6), new SNMP_Variable(std::move(*v)));
+            return SNMP_ERR_SUCCESS;
+         });
+      if (result != SNMP_ERR_SUCCESS)
+         return;
+   }
+   for(int i = 0; i < keys.size(); i++)
+   {
+      const auto& oid = cache.get(keys.get(i))->getName();
+      if (!oid.startsWith(chassisPrefix))
+         continue;
+      LLDPRowKey row = LLDPRemoteRowKey(oid, v2);
+      if (row.empty())
+         continue;
+      SNMP_ObjectId capability(oid);
+      capability.changeElement(v2 ? 12 : 10, v2 ? 13 : 12);
+      CacheNeighborField(snmp, cache, capability, budget);
+      if (!v2 && !LLDPTelephone(NeighborCachedField(cache, capability)))
+         CacheNeighborField(snmp, cache, MEDClassOID(row), budget);
+   }
+}
+
+static StringObjectMap<SNMP_Variable> *ReadLLDPRemoteTable(Node *node, bool lldpMibV2, LLDPManagementAddressTable& managementAddresses, bool readEvidence = false)
 {
    // Entire table should be cached before processing because some devices (D-Link for example)
    // do not allow GET requests for table elements
@@ -382,6 +431,8 @@ static StringObjectMap<SNMP_Variable> *ReadLLDPRemoteTable(Node *node, bool lldp
          nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, L"%s remote table on node %s [%u]: rows=%u missing=%u recovered=%u absent=%u unknown=%u",
             LLDP_MIB_NAME(lldpMibV2), node->getName(), node->getId(), stats.rows, stats.missing, stats.recovered, stats.absent, stats.missing - stats.recovered - stats.absent);
       }
+      if (readEvidence && (walkResult == SNMP_ERR_SUCCESS) && (connections->size() > 0))
+         ReadLLDPPhoneEvidence(snmp, *connections, lldpMibV2);
       if (connections->size() > 0)
       {
          nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, _T("%d entries in %s connection database for node %s [%u]"), connections->size(), LLDP_MIB_NAME(lldpMibV2), node->getName(), node->getId());
@@ -911,6 +962,18 @@ static void ProcessLLDPConnectionEntry(Node *node, const StringObjectMap<SNMP_Va
 		{
 	      nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, _T("ProcessLLDPConnectionEntry(%s [%u], %s): remoteNode=%s [%u]"), node->getName(), node->getId(), LLDP_MIB_NAME(lldpMibVersion2), remoteNode->getName(), remoteNode->getId());
 
+         if ((remoteNode->getZoneUIN() == node->getZoneUIN()) && (rank >= 0) && (rank <= 4))
+         {
+            SNMP_ObjectId capability(oid);
+            capability.changeElement(lldpMibVersion2 ? 12 : 10, lldpMibVersion2 ? 13 : 12);
+            LLDPRowKey row = LLDPRemoteRowKey(oid, lldpMibVersion2);
+            bool phone = LLDPTelephone(NeighborCachedField(connections, capability));
+            if (!phone && !lldpMibVersion2 && !row.empty())
+               phone = MEDTelephone(NeighborCachedField(connections, MEDClassOID(row)));
+            if (phone)
+               remoteNode->markNeighborPhone();
+         }
+
 			BYTE remoteIfId[1024];
 			size_t remoteIfIdLen = lldpRemPortId->getRawValue(remoteIfId, 1024);
 			shared_ptr<Interface> ifRemote = FindRemoteInterface(remoteNode.get(), lldpRemPortIdSubtype->getValueAsUInt(), remoteIfId, remoteIfIdLen);
@@ -984,7 +1047,7 @@ static void ProcessLLDPConnectionEntry(Node *node, const StringObjectMap<SNMP_Va
 static void AddLLDPNeighbors(Node *node, std::vector<RankedLLDPLink>& links, bool lldpMibVersion2)
 {
    LLDPManagementAddressTable managementAddresses;
-   StringObjectMap<SNMP_Variable> *connections = ReadLLDPRemoteTable(node, lldpMibVersion2, managementAddresses);
+   StringObjectMap<SNMP_Variable> *connections = ReadLLDPRemoteTable(node, lldpMibVersion2, managementAddresses, true);
    if (connections == nullptr)
       return;
 

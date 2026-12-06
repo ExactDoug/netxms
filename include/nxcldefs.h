@@ -319,6 +319,7 @@ enum RoomElementType
 #define NC_HAS_AGENT_LLDP          _ULL(0x2000000000)  /* Agent exposes LLDP.Neighbors table (lldpd) */
 #define NC_IS_NETCONF              _ULL(0x4000000000)  /* Node supports NETCONF protocol */
 #define NC_HAS_TLS_TUNNEL          _ULL(0x8000000000)  /* Agent supports inbound TLS tunnel connections */
+#define NC_IS_IP_PHONE             _ULL(0x10000000000) /* Phone identified by remote neighbor evidence */
 
 /**
  * Agent TLS connection mode for node
