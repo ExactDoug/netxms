@@ -153,6 +153,24 @@ static void TestLLDPIdentity()
    EndTest();
 }
 
+static void TestLLDPManagementAddresses()
+{
+   StartTest(_T("LLDP management address indexes and row correlation"));
+   LLDPRowKey row;
+   InetAddress address;
+   Assert(DecodeLLDPManagementAddress(SNMP_ObjectId({1,0,8802,1,1,2,1,4,2,1,3,0,17,2,1,4,192,0,2,14}), false, &row, &address));
+   Assert(address.equals(InetAddress::parse(_T("192.0.2.14"))));
+   Assert(row == LLDPRemoteRowKey(SNMP_ObjectId({1,0,8802,1,1,2,1,4,1,1,5,0,17,2}), false));
+   Assert(DecodeLLDPManagementAddress(SNMP_ObjectId({1,3,111,2,802,1,1,13,1,4,2,1,3,0,17,4,2,2,16,32,1,13,184,0,0,0,0,0,0,0,0,0,0,0,1}), true, &row, &address));
+   Assert(address.equals(InetAddress::parse(_T("2001:db8::1"))));
+   Assert(row == LLDPRemoteRowKey(SNMP_ObjectId({1,3,111,2,802,1,1,13,1,4,1,1,6,0,17,4,2}), true));
+   Assert(row != LLDPRemoteRowKey(SNMP_ObjectId({1,3,111,2,802,1,1,13,1,4,1,1,6,0,17,5,2}), true));
+   AssertFalse(DecodeLLDPManagementAddress(SNMP_ObjectId({1,0,8802,1,1,2,1,4,2,1,3,0,17,2,1,4,192,0,2}), false, &row, &address));
+   AssertFalse(DecodeLLDPManagementAddress(SNMP_ObjectId({1,0,8802,1,1,2,1,4,2,1,3,0,17,2,1,4,192,256,2,14}), false, &row, &address));
+   AssertFalse(DecodeLLDPManagementAddress(SNMP_ObjectId({1,0,8802,1,1,2,1,4,2,1,3,0,17,2,2,16,254,128,0,0,0,0,0,0,0,0,0,0,0,0,0,1}), false, &row, &address));
+   EndTest();
+}
+
 /**
  * main()
  */
@@ -173,6 +191,7 @@ int main(int argc, char *argv[])
    TestOpenSshKeyParser();
    TestLLDPRecovery();
    TestLLDPIdentity();
+   TestLLDPManagementAddresses();
 
    return 0;
 }
