@@ -21,6 +21,7 @@
 **/
 
 #include "nxcore.h"
+#include "lldp_recovery.h"
 
 /**
  * Get LLDP chassis ID subtype value as text
@@ -364,7 +365,7 @@ static StringObjectMap<SNMP_Variable> *ReadLLDPRemoteTable(Node *node, bool lldp
    if (snmp != nullptr)
    {
       connections = new StringObjectMap<SNMP_Variable>(Ownership::True);
-      SnmpWalk(snmp, LLDP_OID(_T("1.4.1.1"), lldpMibV2),
+      uint32_t walkResult = SnmpWalk(snmp, LLDP_OID(_T("1.4.1.1"), lldpMibV2),
          [connections] (SNMP_Variable *v) -> uint32_t
          {
             wchar_t buffer[1024];
@@ -372,6 +373,13 @@ static StringObjectMap<SNMP_Variable> *ReadLLDPRemoteTable(Node *node, bool lldp
             connections->set(buffer, new SNMP_Variable(std::move(*v)));
             return SNMP_ERR_SUCCESS;
          });
+      if ((walkResult == SNMP_ERR_SUCCESS) && (connections->size() > 0))
+      {
+         auto stats = RecoverLLDPRemoteTable(*connections, lldpMibV2,
+            [snmp](const SNMP_ObjectId& oid, SNMP_Variable *value) { return SnmpGetVariable(snmp, oid, value); });
+         nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, L"%s remote table on node %s [%u]: rows=%u missing=%u recovered=%u absent=%u unknown=%u",
+            LLDP_MIB_NAME(lldpMibV2), node->getName(), node->getId(), stats.rows, stats.missing, stats.recovered, stats.absent, stats.missing - stats.recovered - stats.absent);
+      }
       if (connections->size() > 0)
       {
          nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, _T("%d entries in %s connection database for node %s [%u]"), connections->size(), LLDP_MIB_NAME(lldpMibV2), node->getName(), node->getId());
@@ -439,10 +447,11 @@ static shared_ptr<AccessPoint> FindRemoteLldpAccessPoint(Node *node, uint32_t id
 static shared_ptr<AccessPoint> FindRemoteAccessPoint(Node *node, const SNMP_Variable *lldpRemChassisId, const SNMP_Variable *lldpRemChassisIdSubtype, const SNMP_Variable *lldpRemSysName)
 {
    TCHAR sysName[256] = _T("");
-   lldpRemSysName->getValueAsString(sysName, 256);
+   if (lldpRemSysName != nullptr)
+      lldpRemSysName->getValueAsString(sysName, 256);
    Trim(sysName);
    return FindRemoteLldpAccessPoint(node, lldpRemChassisIdSubtype->getValueAsUInt(),
-            lldpRemChassisId->getValue(), lldpRemChassisId->getValueLength(), sysName);
+            lldpRemChassisId->getValue(), lldpRemChassisId->getValueLength(), (lldpRemSysName != nullptr) ? sysName : nullptr);
 }
 
 /**
@@ -494,10 +503,11 @@ static shared_ptr<Node> FindRemoteLldpNode(Node *node, uint32_t idSubType, const
 static shared_ptr<Node> FindRemoteNode(Node *node, const SNMP_Variable *lldpRemChassisId, const SNMP_Variable *lldpRemChassisIdSubtype, const SNMP_Variable *lldpRemSysName)
 {
    TCHAR sysName[256] = _T("");
-   lldpRemSysName->getValueAsString(sysName, 256);
+   if (lldpRemSysName != nullptr)
+      lldpRemSysName->getValueAsString(sysName, 256);
    Trim(sysName);
    return FindRemoteLldpNode(node, lldpRemChassisIdSubtype->getValueAsUInt(),
-            lldpRemChassisId->getValue(), lldpRemChassisId->getValueLength(), sysName);
+            lldpRemChassisId->getValue(), lldpRemChassisId->getValueLength(), (lldpRemSysName != nullptr) ? sysName : nullptr);
 }
 
 /**
@@ -513,7 +523,7 @@ static uint32_t FindLocalInterfaceOnRemoteNode(Node *thisNode, Node *remoteNode,
       return 0;
    }
 
-   const TCHAR *oidPrefix = lldpv2mib ? _T(".1.3.111.2.802.1.1.13.1.4.1.1.6.") : _T(".1.0.8802.1.1.2.1.4.1.1.5.");
+   const TCHAR *oidPrefix = lldpv2mib ? _T("1.3.111.2.802.1.1.13.1.4.1.1.6.") : _T("1.0.8802.1.1.2.1.4.1.1.5.");
    size_t oidPrefixLen = _tcslen(oidPrefix);
 
    uint32_t localIfIndex = 0;
@@ -555,12 +565,11 @@ static uint32_t FindLocalInterfaceOnRemoteNode(Node *thisNode, Node *remoteNode,
          newOid[10] = 9;   // lldpRemSysName
       const SNMP_Variable *lldpRemSysName = GetVariableFromCache(newOid, name.length(), *connections);
 
-      if ((lldpRemChassisIdSubtype == nullptr) || (lldpRemPortId == nullptr) || (lldpRemPortIdSubtype == nullptr) || (lldpRemSysName == nullptr))
+      if ((lldpRemChassisIdSubtype == nullptr) || (lldpRemPortId == nullptr) || (lldpRemPortIdSubtype == nullptr))
       {
-         nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, _T("FindLocalInterfaceOnRemoteNode(%s [%u]): some OIDs are missing for base OID=\"%s\":%s%s%s%s"),
+         nxlog_debug_tag(DEBUG_TAG_TOPO_LLDP, 5, _T("FindLocalInterfaceOnRemoteNode(%s [%u]): some OIDs are missing for base OID=\"%s\":%s%s%s"),
                   thisNode->getName(), thisNode->getId(), oid, (lldpRemChassisIdSubtype == nullptr) ? _T(" lldpRemChassisIdSubtype") : _T(""),
-                  (lldpRemPortId == nullptr) ? _T(" lldpRemPortId") : _T(""), (lldpRemPortIdSubtype == nullptr) ? _T(" lldpRemPortIdSubtype") : _T(""),
-                  (lldpRemSysName == nullptr) ? _T(" lldpRemSysName") : _T(""));
+                  (lldpRemPortId == nullptr) ? _T(" lldpRemPortId") : _T(""), (lldpRemPortIdSubtype == nullptr) ? _T(" lldpRemPortIdSubtype") : _T(""));
          continue;
       }
 
@@ -767,7 +776,7 @@ static void ProcessLLDPConnectionEntry(Node *node, const StringObjectMap<SNMP_Va
       lldpRemLocalPortNum = nullptr;
    }
 
-	if ((lldpRemChassisIdSubtype != nullptr) && (lldpRemPortId != nullptr) && (lldpRemPortIdSubtype != nullptr) && (lldpRemSysName != nullptr))
+	if ((lldpRemChassisIdSubtype != nullptr) && (lldpRemPortId != nullptr) && (lldpRemPortIdSubtype != nullptr))
    {
 	   shared_ptr<Node> remoteNode = FindRemoteNode(node, lldpRemChassisId, lldpRemChassisIdSubtype, lldpRemSysName);
 		if (remoteNode != nullptr)
@@ -781,7 +790,7 @@ static void ProcessLLDPConnectionEntry(Node *node, const StringObjectMap<SNMP_Va
          {
             // Try to find remote interface by description
             if (lldpMibVersion2)
-               newOid[13] = 9;   // lldpV2RemPortDesc
+               newOid[12] = 9;   // lldpV2RemPortDesc
             else
                newOid[10] = 8; // lldpRemPortDesc
             const SNMP_Variable *lldpRemPortDesc = GetVariableFromCache(newOid, oid.length(), connections);

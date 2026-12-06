@@ -30,6 +30,7 @@
 #include <nxcpapi.h>
 #include <nms_core.h>
 #include <testtools.h>
+#include "../../src/server/core/lldp_recovery.h"
 
 void TestAICheckLogic();
 void TestAIMemoryPromptBlock();
@@ -37,6 +38,90 @@ void TestObjectIndex();
 void TestPhysicalPlacement();
 void TestSplitCommandLine();
 void TestOpenSshKeyParser();
+
+
+/**
+ * Simulate the observed ICX sparse walk, where only one of twenty system
+ * names is returned and six neighbors genuinely have no name.
+ */
+static void TestLLDPRecovery()
+{
+   for(bool v2 : {false, true})
+   {
+      StartTest(v2 ? _T("LLDP v2 sparse remote table recovery") : _T("LLDP sparse remote table recovery"));
+      const uint32_t offset = v2 ? 1 : 0;
+      const size_t column = v2 ? 12 : 10;
+      StringObjectMap<SNMP_Variable> cache(Ownership::True);
+      auto makeOid = [v2, offset](uint32_t field, uint32_t row)
+      {
+         return v2 ? SNMP_ObjectId({1,3,111,2,802,1,1,13,1,4,1,1,field+offset,0,row,0,1}) :
+                     SNMP_ObjectId({1,0,8802,1,1,2,1,4,1,1,field,0,row,1});
+      };
+      auto insert = [&cache](const SNMP_ObjectId& oid)
+      {
+         auto value = new SNMP_Variable(oid);
+         value->setValueFromString(ASN_OCTET_STRING, _T("walked"));
+         TCHAR key[MAX_OID_LEN * 6];
+         cache.set(oid.toString(key, MAX_OID_LEN * 6), value);
+      };
+      for(uint32_t row = 1; row <= 26; row++)
+         for(uint32_t field : {4U, 5U, 6U, 7U})
+            insert(makeOid(field, row));
+      insert(makeOid(9, 1));
+      unsigned int requests = 0;
+      auto stats = RecoverLLDPRemoteTable(cache, v2,
+         [column, offset, &requests](const SNMP_ObjectId& oid, SNMP_Variable *value) -> uint32_t
+         {
+            requests++;
+            if ((oid.getElement(column) != 9 + offset) || (oid.getElement(column + 2) > 20))
+               return SNMP_ERR_NO_OBJECT;
+            *value = SNMP_Variable(oid);
+            value->setValueFromString(ASN_OCTET_STRING, _T("recovered"));
+            return SNMP_ERR_SUCCESS;
+         });
+      AssertEquals(stats.rows, 26U);
+      AssertEquals(stats.missing, 51U);
+      AssertEquals(stats.recovered, 19U);
+      AssertEquals(stats.absent, 32U);
+      AssertEquals(requests, 51U);
+      TCHAR key[MAX_OID_LEN * 6];
+      AssertNotNull(cache.get(makeOid(9, 20).toString(key, MAX_OID_LEN * 6)));
+      AssertNull(cache.get(makeOid(9, 21).toString(key, MAX_OID_LEN * 6)));
+      EndTest();
+
+      StartTest(_T("LLDP complete table needs no GETs"));
+      for(uint32_t row = 1; row <= 26; row++)
+      {
+         insert(makeOid(8, row));
+         insert(makeOid(9, row));
+      }
+      stats = RecoverLLDPRemoteTable(cache, v2, [](const SNMP_ObjectId&, SNMP_Variable*) -> uint32_t
+         {
+            Assert(false);
+            return SNMP_ERR_TIMEOUT;
+         });
+      AssertEquals(stats.missing, 0U);
+      EndTest();
+
+      StartTest(_T("LLDP recovery stops on timeout and retains walked values"));
+      StringObjectMap<SNMP_Variable> sparse(Ownership::True);
+      auto oid = makeOid(5, 1);
+      sparse.set(oid.toString(key, MAX_OID_LEN * 6), new SNMP_Variable(oid));
+      requests = 0;
+      stats = RecoverLLDPRemoteTable(sparse, v2,
+         [&requests](const SNMP_ObjectId&, SNMP_Variable*) -> uint32_t
+         {
+            requests++;
+            return SNMP_ERR_TIMEOUT;
+         });
+      AssertEquals(requests, 1U);
+      AssertEquals(stats.missing, 5U);
+      AssertEquals(stats.recovered, 0U);
+      AssertEquals(stats.absent, 0U);
+      AssertEquals(sparse.size(), 1);
+      EndTest();
+   }
+}
 
 /**
  * main()
@@ -56,6 +141,7 @@ int main(int argc, char *argv[])
    TestPhysicalPlacement();
    TestSplitCommandLine();
    TestOpenSshKeyParser();
+   TestLLDPRecovery();
 
    return 0;
 }
