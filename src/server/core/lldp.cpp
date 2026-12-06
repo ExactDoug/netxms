@@ -1013,7 +1013,16 @@ static void ProcessLLDPConnectionEntry(Node *node, const StringObjectMap<SNMP_Va
             if (!phone && !lldpMibVersion2 && !row.empty())
                phone = MEDTelephone(NeighborCachedField(connections, MEDClassOID(row)));
             if (phone)
+            {
                remoteNode->markNeighborPhone();
+               remoteNode->recordNeighborObservation(L"NetXMS.Neighbor.Phone.LLDP", String(L"telephone"), node->getId());
+            }
+            remoteNode->recordNeighborObservation(L"NetXMS.Neighbor.LLDP.SystemName",
+               NeighborInventoryText(lldpRemSysName, 255), node->getId());
+            SNMP_ObjectId description(oid);
+            description.changeElement(lldpMibVersion2 ? 12 : 10, lldpMibVersion2 ? 9 : 8);
+            remoteNode->recordNeighborObservation(L"NetXMS.Neighbor.LLDP.PortDescription",
+               NeighborInventoryText(NeighborCachedField(connections, description), 255), node->getId());
             if (!lldpMibVersion2 && !row.empty())
             {
                String firmware = NeighborInventoryText(NeighborCachedField(connections, MEDInventoryOID(row, 2)), 15);
@@ -1021,6 +1030,15 @@ static void ProcessLLDPConnectionEntry(Node *node, const StringObjectMap<SNMP_Va
                String vendor = NeighborInventoryText(NeighborCachedField(connections, MEDInventoryOID(row, 5)), 127);
                String model = NeighborInventoryText(NeighborCachedField(connections, MEDInventoryOID(row, 6)), 127);
                remoteNode->fillNeighborInventory(vendor.cstr(), model.cstr(), firmware.cstr(), serial.cstr());
+               static const TCHAR *keys[] = { L"NetXMS.Neighbor.MED.Hardware", L"NetXMS.Neighbor.MED.Firmware",
+                  L"NetXMS.Neighbor.MED.Software", L"NetXMS.Neighbor.MED.Serial",
+                  L"NetXMS.Neighbor.MED.Manufacturer", L"NetXMS.Neighbor.MED.Model", L"NetXMS.Neighbor.MED.AssetID" };
+               for(uint32_t field = 1; field <= 7; field++)
+               {
+                  // The shipped LLDP-EXT-MED-MIB defines all seven as SIZE(0..32).
+                  String value = NeighborInventoryText(NeighborCachedField(connections, MEDInventoryOID(row, field)), 32);
+                  remoteNode->recordNeighborObservation(keys[field - 1], value, node->getId());
+               }
             }
          }
 

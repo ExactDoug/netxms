@@ -4687,7 +4687,7 @@ public:
    void fillNeighborInventory(const TCHAR *vendor, const TCHAR *model, const TCHAR *firmware, const TCHAR *serial)
    {
       lockProperties();
-      if (!isDeleted() && !(m_capabilities & (NC_IS_NATIVE_AGENT | NC_IS_SNMP | NC_IS_ETHERNET_IP | NC_IS_MODBUS_TCP)))
+      if (!isDeleted() && !(m_capabilities & (NC_IS_NATIVE_AGENT | NC_IS_SNMP | NC_IS_ETHERNET_IP | NC_IS_MODBUS_TCP | NC_IS_PROFINET)))
       {
          bool changed = false;
          auto fill = [&changed](SharedString& target, const TCHAR *value, size_t limit)
@@ -4706,6 +4706,25 @@ public:
             setModified(MODIFY_NODE_PROPERTIES);
       }
       unlockProperties();
+   }
+
+   /**
+    * Keep independently refreshed, explicitly attributed neighbor observations.
+    * These are not authoritative inventory, and never replace a populated
+    * canonical inventory field or a node/interface name.
+    */
+   void recordNeighborObservation(const TCHAR *attribute, const String& value, uint32_t sourceNodeId)
+   {
+      if (value.isEmpty() || isDeleted() ||
+          (getCapabilities() & (NC_IS_NATIVE_AGENT | NC_IS_SNMP | NC_IS_ETHERNET_IP | NC_IS_MODBUS_TCP | NC_IS_PROFINET)))
+         return;
+
+      json_t *observation = json_object();
+      json_object_set_new(observation, "value", json_string_t(value.cstr()));
+      json_object_set_new(observation, "sourceNodeId", json_integer(sourceNodeId));
+      json_object_set_new(observation, "observedAt", json_integer(static_cast<int64_t>(time(nullptr))));
+      setCustomAttribute(attribute, observation, StateChange::CLEAR);
+      json_decref(observation);
    }
 
    /** Positive remote phone evidence must not replace directly managed identity. */
