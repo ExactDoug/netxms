@@ -31,6 +31,7 @@
 #include <nms_core.h>
 #include <testtools.h>
 #include "../../src/server/core/lldp_recovery.h"
+#include "../../src/server/core/lldp_identity.h"
 
 void TestAICheckLogic();
 void TestAIMemoryPromptBlock();
@@ -123,6 +124,35 @@ static void TestLLDPRecovery()
    }
 }
 
+
+static void TestLLDPIdentity()
+{
+   StartTest(_T("LLDP network-address chassis ID decoding"));
+   const BYTE ipv4[] = {1, 192, 0, 2, 14};
+   Assert(DecodeLLDPNetworkAddress(ipv4, sizeof(ipv4)).equals(InetAddress::parse(_T("192.0.2.14"))));
+   const BYTE ipv6[] = {2, 0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+   Assert(DecodeLLDPNetworkAddress(ipv6, sizeof(ipv6)).equals(InetAddress::parse(_T("2001:db8::1"))));
+   AssertFalse(DecodeLLDPNetworkAddress(ipv4, 4).isValid());
+   AssertFalse(DecodeLLDPNetworkAddress(ipv6, 16).isValid());
+   AssertFalse(DecodeLLDPNetworkAddress(ipv4, 1).isValid());
+   AssertFalse(DecodeLLDPNetworkAddress(nullptr, 0).isValid());
+   const BYTE longV4[] = {1, 192, 0, 2, 14, 0};
+   AssertFalse(DecodeLLDPNetworkAddress(longV4, sizeof(longV4)).isValid());
+   const BYTE unknown[] = {6, 192, 0, 2, 14};
+   AssertFalse(DecodeLLDPNetworkAddress(unknown, sizeof(unknown)).isValid());
+   EndTest();
+
+   StartTest(_T("LLDP port MAC decoding"));
+   const BYTE raw[] = {0, 0, 0x5e, 0, 0x53, 0x0e};
+   const char text[] = "00:00:5e:00:53:0e";
+   Assert(DecodeLLDPMacAddress(raw, sizeof(raw)).equals(MacAddress(raw, sizeof(raw))));
+   Assert(DecodeLLDPMacAddress(reinterpret_cast<const BYTE*>(text), sizeof(text) - 1).equals(MacAddress(raw, sizeof(raw))));
+   const BYTE multicast[] = {1, 0, 0x5e, 0, 0, 1};
+   AssertFalse(DecodeLLDPMacAddress(multicast, sizeof(multicast)).isValid());
+   AssertFalse(DecodeLLDPMacAddress(raw, 5).isValid());
+   EndTest();
+}
+
 /**
  * main()
  */
@@ -142,6 +172,7 @@ int main(int argc, char *argv[])
    TestSplitCommandLine();
    TestOpenSshKeyParser();
    TestLLDPRecovery();
+   TestLLDPIdentity();
 
    return 0;
 }
