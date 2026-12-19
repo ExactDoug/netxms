@@ -741,6 +741,27 @@ bool NXCORE_EXPORTABLE ValidateUserId(uint32_t id, TCHAR *loginName, uint64_t *s
 }
 
 /**
+ * Validate an explicit external-authentication account reference under the
+ * user database lock. An ID alone is insufficient: deleted IDs may be reused
+ * after restart. The system account, groups, service accounts, token-only
+ * accounts, disabled or deleted users cannot be used for external login.
+ *
+ * This is an eligibility check, not authentication. A future login completion
+ * path must recheck under the native account lock at the point of issuance.
+ */
+bool NXCORE_EXPORTABLE ValidateExternalAuthAccount(uint32_t id, const uuid& guid)
+{
+   if ((id == 0) || guid.isNull())
+      return false;
+
+   ReadLockGuard lockGuard(s_userDatabaseLock);
+   UserDatabaseObject *object = s_userDatabase.get(id);
+   return (object != nullptr) && !object->isGroup() && !object->isDeleted() &&
+          !object->isDisabled() && !object->isServiceAccount() &&
+          !(object->getFlags() & UF_TOKEN_AUTH_ONLY) && object->getGuid().equals(guid);
+}
+
+/**
  * Check if user is a member of specific child group
  */
 bool CheckUserMembershipInternal(uint32_t userId, uint32_t groupId, GroupSearchPath *searchPath)

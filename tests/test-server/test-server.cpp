@@ -41,6 +41,7 @@
 #endif
 
 void TestAuthenticationTokens();
+void TestExternalAuthAccount();
 void TestCustomAttributes();
 void TestDelegateObjects();
 void TestNXSLAudit();
@@ -262,6 +263,7 @@ int main(int argc, char *argv[])
    SetTestFailureHook(TestFailureHandler);
 
    TestAuthenticationTokens();
+   TestExternalAuthAccount();
    TestCustomAttributes();
    TestDelegateObjects();
    TestNXSLAudit();
