@@ -34,6 +34,7 @@
 void TestAICheckLogic();
 void TestAIMemoryPromptBlock();
 void TestObjectIndex();
+void TestExternalIdentityMapping();
 void TestObjectToolMasking();
 void TestPhysicalPlacement();
 void TestSplitCommandLine();
@@ -54,6 +55,7 @@ int main(int argc, char *argv[])
    TestAICheckLogic();
    TestAIMemoryPromptBlock();
    TestObjectIndex();
+   TestExternalIdentityMapping();
    TestObjectToolMasking();
    TestPhysicalPlacement();
    TestSplitCommandLine();

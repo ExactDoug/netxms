@@ -610,6 +610,12 @@ TCHAR NXCORE_EXPORTABLE *ResolveUserId(uint32_t id, TCHAR *buffer, bool noFail =
 uuid NXCORE_EXPORTABLE GetUserGuidById(uint32_t id);
 String NXCORE_EXPORTABLE GetUserFullName(uint32_t id);
 bool NXCORE_EXPORTABLE ValidateUserId(uint32_t id, TCHAR *loginName, uint64_t *systemAccess, uint32_t *rcc);
+/**
+ * Check that an explicitly mapped external identity still refers to the same
+ * eligible native interactive account. Does not authenticate, change account
+ * state, bypass 2FA, grant rights or issue tokens.
+ */
+bool NXCORE_EXPORTABLE ValidateExternalAuthAccount(uint32_t id, const uuid& guid);
 bool NXCORE_EXPORTABLE IsCloseOtherSessionsRequested(uint32_t userId);
 void UpdateLDAPUser(const TCHAR *dn, const LDAP_Object *ldapObject);
 void UpdateGlobalAccessRights();

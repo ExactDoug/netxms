@@ -17,6 +17,7 @@ EXTRA_DIST = \
 	DBPasswordCommand.md \
 	doxygen.md \
 	ENTSOE_Integration_Design.md \
+	External_Authentication_Design.md \
 	HA_Design.md \
 	NC_Drivers_Server_Subtree.md \
 	netxms-ldap-integration-guide.md \
