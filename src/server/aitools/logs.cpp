@@ -572,6 +572,10 @@ std::string F_SearchLog(json_t *arguments, uint32_t userId)
             return std::string("Access denied");
          objectId = filterObject->getId();
       }
+      else if (IsObjectReferenceGiven(arguments, "object"))
+      {
+         return std::string("Object not found");
+      }
    }
 
    // Build query
@@ -840,6 +844,10 @@ std::string F_SearchSyslog(json_t *arguments, uint32_t userId)
          return std::string("Access denied");
       sourceObjectId = filterObject->getId();
    }
+   else if (IsObjectReferenceGiven(arguments, "object"))
+   {
+      return std::string("Object not found");
+   }
 
    // Parse severity filter
    IntegerArray<int32_t> severities;
@@ -1045,6 +1053,10 @@ std::string F_SearchWindowsEvents(json_t *arguments, uint32_t userId)
       if (!filterObject->checkAccessRights(userId, OBJECT_ACCESS_READ))
          return std::string("Access denied");
       nodeId = filterObject->getId();
+   }
+   else if (IsObjectReferenceGiven(arguments, "object"))
+   {
+      return std::string("Object not found");
    }
 
    // Parse severity filter
@@ -1259,6 +1271,10 @@ std::string F_SearchSnmpTraps(json_t *arguments, uint32_t userId)
          return std::string("Access denied");
       objectId = filterObject->getId();
    }
+   else if (IsObjectReferenceGiven(arguments, "object"))
+   {
+      return std::string("Object not found");
+   }
 
    // Build query
    StringBuffer query;
@@ -1422,6 +1438,10 @@ std::string F_SearchEvents(json_t *arguments, uint32_t userId)
       if (!filterObject->checkAccessRights(userId, OBJECT_ACCESS_READ))
          return std::string("Access denied");
       sourceObjectId = filterObject->getId();
+   }
+   else if (IsObjectReferenceGiven(arguments, "object"))
+   {
+      return std::string("Object not found");
    }
 
    // Parse severity filter
@@ -1706,6 +1726,10 @@ std::string F_GetLogStatistics(json_t *arguments, uint32_t userId)
       if (!filterObject->checkAccessRights(userId, OBJECT_ACCESS_READ))
          return std::string("Access denied");
       objectId = filterObject->getId();
+   }
+   else if (IsObjectReferenceGiven(arguments, "object"))
+   {
+      return std::string("Object not found");
    }
 
    bool useTsdbTimestamp = (g_dbSyntax == DB_SYNTAX_TSDB);
@@ -2493,6 +2517,10 @@ std::string F_AnalyzeLogPatterns(json_t *arguments, uint32_t userId)
       if (!filterObject->checkAccessRights(userId, OBJECT_ACCESS_READ))
          return std::string("Access denied");
       objectId = filterObject->getId();
+   }
+   else if (IsObjectReferenceGiven(arguments, "object"))
+   {
+      return std::string("Object not found");
    }
 
    time_t windowDuration = timeTo - timeFrom;

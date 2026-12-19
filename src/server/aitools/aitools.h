@@ -39,6 +39,24 @@ const TCHAR *GetEventSeverityName(int severity);
 void AddObjectAccessConstraint(StringBuffer& query, uint32_t userId, const TCHAR *objectIdColumn);
 
 /**
+ * Check if an optional object reference is given in tool arguments: the attribute is present, is not
+ * JSON null and is not an empty string. Handlers use it to answer "Object not found" when such a
+ * reference matches no object, instead of dropping the filter and answering for every object.
+ */
+static inline bool IsObjectReferenceGiven(json_t *arguments, const char *tag)
+{
+   json_t *value = json_object_get(arguments, tag);
+   if ((value == nullptr) || json_is_null(value))
+      return false;
+   if (json_is_string(value))
+   {
+      const char *s = json_string_value(value);
+      return (s != nullptr) && (s[0] != 0);
+   }
+   return true;
+}
+
+/**
  * Operational status: composite triage view (down nodes + grouped alarms + recent critical events).
  */
 std::string F_OperationalStatus(json_t *arguments, uint32_t userId);
