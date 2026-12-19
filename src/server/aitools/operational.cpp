@@ -715,6 +715,8 @@ std::string F_OperationalStatus(json_t *arguments, uint32_t userId)
    shared_ptr<NetObj> scope = FindObjectByNameOrId(arguments, "scope");
    if ((scope != nullptr) && !scope->checkAccessRights(userId, OBJECT_ACCESS_READ))
       return std::string("Access denied");
+   if ((scope == nullptr) && IsObjectReferenceGiven(arguments, "scope"))
+      return std::string("Object not found");
 
    int downCap = fullDetail ? FULL_CAP_DOWN_NODES : SUMMARY_CAP;
    int groupCap = fullDetail ? FULL_CAP_ALARM_GROUPS : SUMMARY_CAP;

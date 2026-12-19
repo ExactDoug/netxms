@@ -243,6 +243,10 @@ std::string F_AlarmList(json_t *arguments, uint32_t userId)
          return std::string("Access denied");
       rootId = rootObject->getId();
    }
+   else if (IsObjectReferenceGiven(arguments, "object"))
+   {
+      return std::string("Object not found");
+   }
 
    // Optional state filter: "active" (outstanding + acknowledged, the default), "outstanding", "acknowledged", "resolved", or "all"
    const char *stateFilter = json_object_get_string_utf8(arguments, "state", "active");
